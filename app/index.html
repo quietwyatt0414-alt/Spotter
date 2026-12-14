@@ -918,7 +918,7 @@ const fmtNum = n => { const r = Math.round(n * 10) / 10; return Number.isInteger
 const fmtW = kg => fmtNum(toU(kg || 0));
 const fmtSet = s => s.bw > 0 ? `BW${s.w - s.bw > 0.05 ? '+' + fmtW(s.w - s.bw) : s.w - s.bw < -0.05 ? '−' + fmtW(s.bw - s.w) : ''} × ${s.r}` : `${s.w > 0 ? fmtW(s.w) : 'BW'} × ${s.r}`;
 const fmtVol = kg => Math.round(toU(kg)).toLocaleString() + ' ' + unit();
-const e1 = s => (!s || !(s.w > 0) || !(s.r > 0)) ? 0 : (s.r === 1 ? s.w : s.w * (1 + s.r / 30));
+const e1 = s => (!s || !(s.w > 0) || !(s.r > 0) || s.r > 20) ? 0 : (s.r === 1 ? s.w : s.w * (1 + s.r / 30));
 const DAY = 864e5;
 const fmtDate = ts => new Date(ts).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'});
 const fmtShort = ts => new Date(ts).toLocaleDateString(undefined, {month:'short', day:'numeric'});
@@ -3159,7 +3159,7 @@ const A = {
       {label: e.note ? 'Edit note' : 'Add note', fn:() => modal({title:'Note', body:`<label class="field"><textarea name="note" style="font-family:var(--body);font-size:16px" placeholder="Seat height 4, slow negatives…">${esc(e.note)}</textarea></label>`, focus:'note',
         actions:[{label:'Cancel'}, {label:'Save', cls:'btn-acc', fn:v => { e.note = v.note.trim().slice(0, 200); markDirty('active'); rerenderCard(i); }}]})},
       {label:'Replace exercise', fn:() => openPicker(ids => { e.exId = ids[0]; markDirty('active'); renderWorkout(); }, {single:true, title:'Replace with'})},
-      ...(S.active.ex.length > 1 ? [{label:'Reorder exercises', fn:reorderActive}] : []),
+      ...(S.active.ex.length > 1 ? [{label:'Move a set to…', fn:() => moveSetMenu(i)}, {label:'Reorder exercises', fn:reorderActive}] : []),
       {label:'Remove exercise', cls:'btn-danger-ghost', fn:() => exMenuRemove(i)},
     ]);
   },
@@ -3381,6 +3381,30 @@ const A = {
   },
 };
 function renderScreenKeep() { const L = $('#screen'), st = L.scrollTop; renderScreen(); L.scrollTop = st; }
+function moveSetMenu(i) {
+  const w = S.active, e = w.ex[i];
+  const dests = w.ex.map((x, k) => ({x, k})).filter(o => o.k !== i);
+  if (!dests.length) { toast('Add another exercise to move sets between'); return; }
+  const toDest = j => menu('Move to', dests.map(o => ({label:exName(o.x.exId), fn:() => moveSet(i, j, o.k)})));
+  if (e.sets.length <= 1) { toDest(0); return; }
+  menu('Move which set?', e.sets.map((s, j) => ({
+    label:`${s.t === 'w' ? 'Warm-up' : s.t === 'd' ? 'Drop' : 'Set'} · ${s.w > 0 ? fmtW(s.w) + ' ' + unit() : 'BW'} × ${s.r ?? '—'}${s.done ? ' ✓' : ''}`,
+    fn:() => toDest(j),
+  })));
+}
+function moveSet(i, j, k) {
+  const w = S.active, e = w.ex[i], dest = w.ex[k];
+  if (!e || !dest || !e.sets[j]) return;
+  const [s] = e.sets.splice(j, 1);
+  dest.sets.push(s);
+  markDirty('active'); renderWorkout();
+  toastUndo(`Moved to ${exName(dest.exId)}`, () => {
+    if (!S.active || S.active.ex[i] !== e || S.active.ex[k] !== dest) return;
+    const at = dest.sets.indexOf(s); if (at < 0) return;
+    dest.sets.splice(at, 1); e.sets.splice(Math.min(j, e.sets.length), 0, s);
+    markDirty('active'); renderWorkout();
+  });
+}
 function exMenuRemove(i) {
   const e = S.active.ex[i];
   const did = e.sets.some(s => s.done);
