@@ -918,7 +918,7 @@ const fmtNum = n => { const r = Math.round(n * 10) / 10; return Number.isInteger
 const fmtW = kg => fmtNum(toU(kg || 0));
 const fmtSet = s => s.bw > 0 ? `BW${s.w - s.bw > 0.05 ? '+' + fmtW(s.w - s.bw) : s.w - s.bw < -0.05 ? '−' + fmtW(s.bw - s.w) : ''} × ${s.r}` : `${s.w > 0 ? fmtW(s.w) : 'BW'} × ${s.r}`;
 const fmtVol = kg => Math.round(toU(kg)).toLocaleString() + ' ' + unit();
-const e1 = s => (!s || !(s.w > 0) || !(s.r > 0)) ? 0 : (s.r === 1 ? s.w : s.w * (1 + s.r / 30));
+const e1 = s => (!s || !(s.w > 0) || !(s.r > 0) || s.r > 20) ? 0 : (s.r === 1 ? s.w : s.w * (1 + s.r / 30));
 const DAY = 864e5;
 const fmtDate = ts => new Date(ts).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'});
 const fmtShort = ts => new Date(ts).toLocaleDateString(undefined, {month:'short', day:'numeric'});
@@ -1764,13 +1764,15 @@ function overload(exId) {
   const fresh = all.length > n;
   const weighted = ses.slice(-8).some(x => x.e1 > 0);
   const val = x => weighted ? x.e1 : x.bestReps;
+  // sessions done only at 21+ reps have no estimated max, so they sit out the best/trend math instead of counting as 0
+  const sc = weighted ? ses.filter(x => x.e1 > 0) : ses, m = sc.length;
   const last = ses[n-1];
   const daysSince = last ? Math.floor((Date.now() - last.ts) / DAY) : 0;
   if (n < MIN_SESSIONS) return {status:'new', n, ses, all, fresh, weighted, last, daysSince};
-  let bestI = 0; ses.forEach((x,i) => { if (val(x) > val(ses[bestI]) + 1e-9) bestI = i; });
-  const sinceBest = n - 1 - bestI;
+  let bestI = 0; sc.forEach((x,i) => { if (val(x) > val(sc[bestI]) + 1e-9) bestI = i; });
+  const sinceBest = m - 1 - bestI;
   // trend: least-squares slope over the last 8 sessions, as % of the average per week
-  const win = ses.slice(-8), xs = win.map(x => (x.ts - win[0].ts) / (7 * DAY)), ys = win.map(val);
+  const win = sc.slice(-8), xs = win.map(x => (x.ts - win[0].ts) / (7 * DAY)), ys = win.map(val);
   const mx = xs.reduce((a,b) => a + b, 0) / xs.length, my = ys.reduce((a,b) => a + b, 0) / ys.length;
   const den = xs.reduce((a,x) => a + (x - mx) ** 2, 0);
   const slope = den ? xs.reduce((a,x,i) => a + (x - mx) * (ys[i] - my), 0) / den : 0;
@@ -1785,7 +1787,7 @@ function overload(exId) {
   else if (pctWk <= -0.75 && sinceBest >= 2) status = 'down';
   else if (sinceBest >= 3) status = 'flat';
   else status = 'up';
-  return {status, n, ses, all, fresh, weighted, last, daysSince, sinceBest, bestSes:ses[bestI], pctWk, volChg, winChg, winN:win.length};
+  return {status, n, ses, all, fresh, weighted, last, daysSince, sinceBest, bestSes:sc[bestI], pctWk, volChg, winChg, winN:win.length};
 }
 const STATUS = {
   up:{label:'Progressive overload: yes', short:'Progressing', icon:'trendup', cls:'up'},
@@ -1941,8 +1943,8 @@ function viewProgress() {
   html += `<div class="chart-card" style="margin-top:12px">
     <div class="seg" style="margin-bottom:10px">${metrics.map(([k,l]) => `<button class="${progMetric===k?'on':''}" data-a="prog-metric" data-k="${k}">${l}</button>`).join('')}</div>
     <div class="chart-sub">${M.sub}</div>
-    ${lineChart('ex', o.all.map(h => ({x:h.ts, y:M.v(h), faded:h.old, tip:M.t(h) + (h.old ? '<br><i>Old equipment — not counted</i>' : h.f !== 1 ? `<br><i>Converted from old equipment (×${fmtRatio(h.f)})</i>` : '')})), breaksFor(progEx).map(b => ({x:b.at, label:b.mode === 'fresh' ? 'Fresh start' : 'Converted'})))}
-    <details class="tbl-toggle"><summary>Show as table</summary><table><tr><th>Date</th><th>Best set</th><th>${W ? 'Est. max' : 'Reps'}</th></tr>${hist.slice().reverse().map(h => `<tr><td>${fmtShort(h.ts)}</td><td>${fmtSet(h.best)}</td><td>${W ? fmtW(h.e1) + ' ' + unit() : h.bestReps}</td></tr>`).join('')}</table></details></div>`;
+    ${lineChart('ex', o.all.filter(h => progMetric !== 'e1' || h.e1 > 0).map(h => ({x:h.ts, y:M.v(h), faded:h.old, tip:M.t(h) + (h.old ? '<br><i>Old equipment — not counted</i>' : h.f !== 1 ? `<br><i>Converted from old equipment (×${fmtRatio(h.f)})</i>` : '')})), breaksFor(progEx).map(b => ({x:b.at, label:b.mode === 'fresh' ? 'Fresh start' : 'Converted'})))}
+    <details class="tbl-toggle"><summary>Show as table</summary><table><tr><th>Date</th><th>Best set</th><th>${W ? 'Est. max' : 'Reps'}</th></tr>${hist.slice().reverse().map(h => `<tr><td>${fmtShort(h.ts)}</td><td>${fmtSet(h.best)}</td><td>${W ? (h.e1 > 0 ? fmtW(h.e1) + ' ' + unit() : '—') : h.bestReps}</td></tr>`).join('')}</table></details></div>`;
   const bestE = hist.reduce((b,h) => h.e1 > b.e1 ? h : b, hist[0]);
   const heavy = hist.reduce((b,h) => h.top > b.top ? h : b, hist[0]);
   const bestVol = hist.reduce((b,h) => h.vol > b.vol ? h : b, hist[0]);
@@ -1958,11 +1960,11 @@ function viewProgress() {
     <div class="stat"><b>${o.n}</b><span>Sessions</span><em>Since ${fmtShort(hist[0].ts)}</em></div>
   </div>`;
   html += `<div class="sec-head"><h2>Recent sessions</h2></div><div class="list">${o.all.slice(-8).reverse().map((h, i, arr) => {
-    const prev = arr[i+1] && arr[i+1].old === h.old ? arr[i+1] : null, v = W ? h.e1 : h.bestReps, pv = prev ? (W ? prev.e1 : prev.bestReps) : null;
-    const d = pv != null ? (W ? toU(v) - toU(pv) : v - pv) : null;
+    const prev = arr[i+1] && arr[i+1].old === h.old ? arr[i+1] : null, v = W ? h.e1 : h.bestReps, pv = prev && (!W || prev.e1 > 0) ? (W ? prev.e1 : prev.bestReps) : null;
+    const d = pv != null && (!W || v > 0) ? (W ? toU(v) - toU(pv) : v - pv) : null;
     const delta = d == null ? '' : Math.abs(d) < 0.05 ? `<span class="dl same">=</span>` : `<span class="dl ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '▲' : '▼'} ${fmtNum(Math.abs(d))}</span>`;
     return `<button class="card rs" data-a="open-workout" data-id="${h.id}">
-      <div class="rs-top"><b>${fmtDate(h.ts)}${h.old ? ' <span class="tag">Old equipment</span>' : h.f !== 1 ? ' <span class="tag">Converted</span>' : ''}</b><span>${W ? fmtW(h.e1) + ' ' + unit() + ' est.' : h.bestReps + ' reps'} ${delta}</span></div>
+      <div class="rs-top"><b>${fmtDate(h.ts)}${h.old ? ' <span class="tag">Old equipment</span>' : h.f !== 1 ? ' <span class="tag">Converted</span>' : ''}</b><span>${W && h.e1 > 0 ? fmtW(h.e1) + ' ' + unit() + ' est.' : h.bestReps + ' reps'} ${delta}</span></div>
       <div class="rs-sets">${h.sets.map(x => fmtSet(x)).join(' · ')}${h.f !== 1 ? ` <span class="faint">(logged ${h.sets.map(x => fmtSet({...x, w:x.raw})).join(' · ')})</span>` : ''}</div></button>`;
   }).join('')}</div>`;
   return html;
@@ -3159,7 +3161,7 @@ const A = {
       {label: e.note ? 'Edit note' : 'Add note', fn:() => modal({title:'Note', body:`<label class="field"><textarea name="note" style="font-family:var(--body);font-size:16px" placeholder="Seat height 4, slow negatives…">${esc(e.note)}</textarea></label>`, focus:'note',
         actions:[{label:'Cancel'}, {label:'Save', cls:'btn-acc', fn:v => { e.note = v.note.trim().slice(0, 200); markDirty('active'); rerenderCard(i); }}]})},
       {label:'Replace exercise', fn:() => openPicker(ids => { e.exId = ids[0]; markDirty('active'); renderWorkout(); }, {single:true, title:'Replace with'})},
-      ...(S.active.ex.length > 1 ? [{label:'Reorder exercises', fn:reorderActive}] : []),
+      ...(S.active.ex.length > 1 ? [{label:'Move a set to…', fn:() => moveSetMenu(i)}, {label:'Reorder exercises', fn:reorderActive}] : []),
       {label:'Remove exercise', cls:'btn-danger-ghost', fn:() => exMenuRemove(i)},
     ]);
   },
@@ -3381,6 +3383,31 @@ const A = {
   },
 };
 function renderScreenKeep() { const L = $('#screen'), st = L.scrollTop; renderScreen(); L.scrollTop = st; }
+function moveSetMenu(i) {
+  const w = S.active, e = w.ex[i];
+  if (!e.sets.length) { toast('No sets to move yet'); return; }
+  const dests = w.ex.map((x, k) => ({x, k})).filter(o => o.k !== i);
+  if (!dests.length) { toast('Add another exercise to move sets between'); return; }
+  const toDest = j => menu('Move to', dests.map(o => ({label:exName(o.x.exId), fn:() => moveSet(i, j, o.k)})));
+  if (e.sets.length <= 1) { toDest(0); return; }
+  menu('Move which set?', e.sets.map((s, j) => ({
+    label:`${s.t === 'w' ? 'Warm-up' : s.t === 'd' ? 'Drop' : 'Set'} · ${s.w > 0 ? fmtW(s.w) + ' ' + unit() : 'BW'} × ${s.r ?? '—'}${s.done ? ' ✓' : ''}`,
+    fn:() => toDest(j),
+  })));
+}
+function moveSet(i, j, k) {
+  const w = S.active, e = w.ex[i], dest = w.ex[k];
+  if (!e || !dest || !e.sets[j]) return;
+  const [s] = e.sets.splice(j, 1);
+  dest.sets.push(s);
+  markDirty('active'); renderWorkout();
+  toastUndo(`Moved to ${exName(dest.exId)}`, () => {
+    if (!S.active || S.active.ex[i] !== e || S.active.ex[k] !== dest) return;
+    const at = dest.sets.indexOf(s); if (at < 0) return;
+    dest.sets.splice(at, 1); e.sets.splice(Math.min(j, e.sets.length), 0, s);
+    markDirty('active'); renderWorkout();
+  });
+}
 function exMenuRemove(i) {
   const e = S.active.ex[i];
   const did = e.sets.some(s => s.done);
